@@ -47,7 +47,7 @@ import com.music.quplayui.di.SongPlayer
  * lyrics and the playback buttons (the window's own actions: previous, play/pause, next).
  */
 object SongPip {
-    private const val ACTION = "app.myspoti.PIP_CONTROL"
+    private const val ACTION = "app.quplay.PIP_CONTROL"
     private const val EXTRA = "what"
 
     /** A card a little taller than wide, like the one shared on Discord. */

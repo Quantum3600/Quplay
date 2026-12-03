@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Starts the Spotify session, the UI singletons and the playback service bindings. */
-class MyspotiApplication : Application() {
+class QuplayApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // A crash or a freeze of the last run, back in this run's diagnostic report.

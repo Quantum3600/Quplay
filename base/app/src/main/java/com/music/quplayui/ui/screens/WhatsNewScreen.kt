@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.CheckCircle
@@ -268,19 +267,12 @@ fun WhatsNewScreen(navController: NavController) {
     Column(Modifier.fillMaxSize().background(com.music.quplayui.ui.theme.AppBackground).statusBarsPadding()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.accessibility_navigate_back),
-                tint = AppText,
-                modifier = Modifier.wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStack() }
-                    .size(40.dp).padding(8.dp),
-            )
             Text(
                 stringResource(R.string.whats_new_title),
                 fontWeight = FontWeight.Bold, color = AppText, fontSize = 24.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp),
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Text(

@@ -45,6 +45,11 @@ import androidx.navigation.NavController
 import app.quplay.api.WhatsNewContent
 import app.quplay.api.WhatsNewItem
 import app.quplay.engine.R
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
+import com.music.quplayui.data.api.ProfileCache
 import com.music.quplayui.ui.components.FastScrollbar
 import com.music.quplayui.ui.immersive.Immersive
 import com.music.quplayui.ui.immersive.components.ImmersiveCover
@@ -55,11 +60,16 @@ import com.music.quplayui.ui.immersive.components.immersiveClickable
 import com.music.quplayui.ui.immersive.components.immersiveSongListSkeleton
 import com.music.quplayui.ui.immersive.screens.ImmersiveChip
 import com.music.quplayui.ui.immersive.screens.ImmersiveChipRow
+import com.music.quplayui.ui.immersive.screens.ImmersiveProfileSheet
 import com.music.quplayui.ui.immersive.screens.ImmersiveRowDivider
+import com.music.quplayui.ui.immersive.screens.ProfileDisc
+import com.music.quplayui.ui.immersive.shell.ImmersiveBarAction
 import com.music.quplayui.ui.immersive.shell.ImmersiveTopBar
+import com.music.quplayui.ui.immersive.shell.LocalBarControlSize
 import com.music.quplayui.ui.immersive.shell.immersiveHazeSource
 import com.music.quplayui.ui.immersive.shell.immersiveLargeTitle
 import com.music.quplayui.ui.immersive.shell.immersiveTopContentPadding
+import com.music.quplayui.ui.navigation.Routes
 import com.music.quplayui.ui.screens.coverUrl
 import com.music.quplayui.ui.screens.rememberWhatsNewFeed
 import com.music.quplayui.ui.screens.route
@@ -81,6 +91,16 @@ fun ImmersiveWhatsNewScreen(navController: NavController) {
     val listState = rememberLazyListState()
     val title = stringResource(R.string.whats_new_title)
     val subtitle = stringResource(R.string.whats_new_subtitle)
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { ProfileCache.ensure(context) }
+    var showProfile by remember { mutableStateOf(false) }
+
+    if (showProfile) {
+        ImmersiveProfileSheet(
+            onOpen = { route -> showProfile = false; navController.navigate(route) },
+            onDismiss = { showProfile = false },
+        )
+    }
 
     ImmersivePageFrame {
         LazyColumn(
@@ -119,7 +139,22 @@ fun ImmersiveWhatsNewScreen(navController: NavController) {
             }
         }
         FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
-        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })
+        ImmersiveTopBar(title = title, listState = listState) {
+            ImmersiveBarAction(
+                ImageVector.vectorResource(R.drawable.ic_friends_big),
+                contentDescription = stringResource(R.string.friends_title),
+                onClick = { navController.navigate(Routes.Friends.route) },
+            )
+            val size = LocalBarControlSize.current
+            Box(
+                Modifier
+                    .size(size)
+                    .immersiveClickable(onClick = { showProfile = true }),
+                contentAlignment = Alignment.Center,
+            ) {
+                ProfileDisc(onClick = null)
+            }
+        }
     }
 }
 

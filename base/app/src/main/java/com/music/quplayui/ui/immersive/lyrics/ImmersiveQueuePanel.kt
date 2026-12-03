@@ -3,12 +3,13 @@
  * sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/player/PlayerQueue.kt at edc1e6f.
  * Modified for Myspoti, 2026-10.
  *
- * Changes: the sections (now playing, next in queue, next from the context), placement-only
- * item motion and the fading edges, over Myspoti's SongPlayer.engineQueue. A row is removed
- * by swiping it away, and shuffle and repeat sit in the header as in the queue sheet.
- * A handle on each upcoming row drags it within its section or between them (sh.calvin.reorderable,
- * then SongPlayer.reorder / moveIntoQueue); history and
- * the autoplay heading are left out for now.
+ * Changes: the sections (history above, then now playing, next in queue, next from the
+ * context), placement-only item motion and the fading edges, over Myspoti's
+ * SongPlayer.engineQueue. History sits above "Now playing" and stays hidden off the top until
+ * the user swipes/scrolls up past "Now playing". A row is removed by swiping it away, and
+ * shuffle and repeat sit in the header as in the queue sheet. A handle on each upcoming row
+ * drags it within its section or between them (sh.calvin.reorderable, then SongPlayer.reorder
+ * / moveIntoQueue); the autoplay heading separates autoplay tracks.
  */
 package com.music.quplayui.ui.immersive.lyrics
 
@@ -54,7 +55,9 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,9 +73,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import android.os.SystemClock
 import android.widget.Toast
+import app.quplay.api.MediaKind
+import app.quplay.api.RecentEntry
+import app.quplay.api.best
 import app.quplay.host.android.Logbook
+import app.quplay.host.android.MyspotiRuntime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.music.quplayui.data.local.ListenHistory
+import com.music.quplayui.data.local.LocalTrack
 import com.music.quplayui.ui.screens.SmartShuffle
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -143,7 +154,53 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
     val autoplay = com.music.quplayui.data.preferences.AutoplayPref.on
     val contextName = SongPlayer.nowPlaying.value.contextName
     val contextUri = SongPlayer.nowPlaying.value.contextUri
+    val currentUri = queue.current?.url?.takeIf { it.isNotBlank() } ?: SongPlayer.nowPlaying.value.uri
     val smart = SmartShuffle.on.value != null && SmartShuffle.on.value == contextUri
+    val sessionHistory by SongPlayer.sessionHistory
+    val apiReady = if (MyspotiRuntime.isStarted) MyspotiRuntime.api.ready.collectAsState().value else false
+    val accountKey = if (MyspotiRuntime.isStarted) {
+        MyspotiRuntime.host.accounts.list.collectAsState().value.active
+    } else ""
+    var recentHistory by remember(accountKey) { mutableStateOf(QueueRecentsCache.cached(accountKey)) }
+    var localHistory by remember(accountKey) { mutableStateOf<List<QueueHistoryRow>>(emptyList()) }
+    LaunchedEffect(accountKey, apiReady) {
+        val local = withContext(Dispatchers.IO) {
+            ListenHistory.all().takeLast(30).map { listen ->
+                QueueHistoryRow(
+                    key = "",
+                    title = listen.title,
+                    artist = listen.artist,
+                    cover = listen.cover,
+                    explicit = false,
+                    uri = listen.key,
+                    contextUri = "",
+                    localTrack = null,
+                )
+            }
+        }
+        localHistory = local
+        if (apiReady && QueueRecentsCache.needsRefresh(accountKey)) {
+            val entries = runCatching { MyspotiRuntime.api.recents.recentEntries(0, 50).items }.getOrNull()
+            if (entries != null) {
+                val mapped = recentsToHistoryRows(entries)
+                QueueRecentsCache.put(accountKey, mapped)
+                recentHistory = mapped
+            }
+        }
+    }
+    val currentTitle = song.title.value.ifBlank { queue.current?.title.orEmpty() }
+    val currentArtist = song.singer.value.ifBlank { queue.current?.singer.orEmpty() }
+    val historyRows = remember(recentHistory, localHistory, sessionHistory, currentUri, currentTitle, currentArtist) {
+        mergeQueueHistory(
+            recents = recentHistory,
+            localListens = localHistory,
+            session = sessionHistory,
+            currentUri = currentUri,
+            currentTitle = currentTitle,
+            currentArtist = currentArtist,
+        )
+    }
+    val historyItemCount = if (historyRows.isEmpty()) 0 else 1 + historyRows.size
 
     // Rows swiped away, hidden at once: the queue takes a moment to report the removal.
     val removed = remember { mutableStateListOf<String>() }
@@ -189,7 +246,27 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
     val byKey = if (dragOrder != null) dragRows else rows.associateBy { it.key }
     val queuedKeys = QueueDragMath.queuedPart(order, HEADING_NEXT)
 
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = historyItemCount)
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+    var prevHistoryCount by remember { mutableIntStateOf(historyItemCount) }
+    var anchoredViewport by remember { mutableStateOf(false) }
+    LaunchedEffect(historyItemCount, viewportHeightPx) {
+        if (historyItemCount != prevHistoryCount) {
+            val delta = historyItemCount - prevHistoryCount
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstOff = listState.firstVisibleItemScrollOffset
+            prevHistoryCount = historyItemCount
+            if (firstIdx >= (historyItemCount - delta)) {
+                listState.scrollToItem((firstIdx + delta).coerceAtLeast(historyItemCount), firstOff)
+                if (viewportHeightPx > 0) anchoredViewport = true
+            }
+        } else if (historyItemCount > 0 && viewportHeightPx > 0 && !anchoredViewport) {
+            anchoredViewport = true
+            if (listState.firstVisibleItemIndex < historyItemCount) {
+                listState.scrollToItem(historyItemCount, 0)
+            }
+        }
+    }
     val keepScroll = remember(listState) { keepScrollInList(listState) }
     val direction = LocalLayoutDirection.current
     val current = queue.current
@@ -303,7 +380,10 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
         LazyColumn(
             state = listState,
             modifier = modifier
-                .onSizeChanged { gate.height = it.height.toFloat() }
+                .onSizeChanged {
+                    viewportHeightPx = it.height
+                    gate.height = it.height.toFloat()
+                }
                 .pointerInput(gate) {
                     // Where the finger is, seen before the rows take it (nothing is consumed).
                     awaitPointerEventScope {
@@ -320,6 +400,24 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
                 bottom = bottomPad,
             ),
         ) {
+            if (historyRows.isNotEmpty()) {
+                item(key = "heading-history") {
+                    QueueHeading(
+                        title = stringResource(R.string.immersive_queue_history),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+                    )
+                }
+                items(historyRows, key = { it.key }) { item ->
+                    QueueRow(
+                        title = item.title,
+                        artist = item.artist,
+                        cover = item.cover,
+                        isCurrent = false,
+                        explicit = item.explicit,
+                        onClick = { SongPlayer.playHistoryEntry(item.uri, item.contextUri, item.localTrack) },
+                    )
+                }
+            }
             if (hasCurrent) {
                 item(key = "heading-now") {
                     QueueHeading(
@@ -416,8 +514,138 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
                     )
                 }
             }
+            if (historyRows.isNotEmpty() && viewportHeightPx > 0) {
+                val viewportDp = with(density) { viewportHeightPx.toDp() }
+                val upcomingRowCount = order.count { it != HEADING_NEXT }
+                val headingsBelow = (if (hasCurrent) 36.dp else 0.dp) +
+                    (if (queuedKeys.isNotEmpty()) 40.dp else 0.dp) +
+                    (if (HEADING_NEXT in order) 40.dp else 0.dp) +
+                    (if (autoAt >= 0) 40.dp else 0.dp)
+                val rowsBelow = (if (hasCurrent) Immersive.RowHeight else if (order.isEmpty()) 48.dp else 0.dp) +
+                    (Immersive.RowHeight * upcomingRowCount)
+                val padNeeded = (viewportDp - topPad - bottomPad - headingsBelow - rowsBelow).coerceAtLeast(0.dp)
+                if (padNeeded > 0.dp) {
+                    item(key = "history-anchor-spacer") {
+                        Spacer(Modifier.height(padNeeded))
+                    }
+                }
+            }
         }
     }
+}
+
+/** One recently played entry shown in History above "Now playing". */
+private data class QueueHistoryRow(
+    val key: String,
+    val title: String,
+    val artist: String,
+    val cover: String,
+    val explicit: Boolean,
+    val uri: String,
+    val contextUri: String,
+    val localTrack: LocalTrack?,
+)
+
+private const val MAX_HISTORY_ROWS = 15
+private const val RECENTS_CACHE_MS = 60_000L
+
+private object QueueRecentsCache {
+    private var accountKey: String = ""
+    private var fetchedAtMs: Long = 0L
+    private var rows: List<QueueHistoryRow> = emptyList()
+
+    fun cached(key: String): List<QueueHistoryRow> =
+        if (key == accountKey && SystemClock.elapsedRealtime() - fetchedAtMs < RECENTS_CACHE_MS) rows else emptyList()
+
+    fun needsRefresh(key: String): Boolean =
+        key != accountKey || SystemClock.elapsedRealtime() - fetchedAtMs >= RECENTS_CACHE_MS
+
+    fun put(key: String, list: List<QueueHistoryRow>) {
+        accountKey = key
+        fetchedAtMs = SystemClock.elapsedRealtime()
+        rows = list
+    }
+}
+
+/** Converts Spotify's newest-first [entries] into oldest-first [QueueHistoryRow]s. */
+private fun recentsToHistoryRows(entries: List<RecentEntry>): List<QueueHistoryRow> {
+    val groupContexts = HashMap<String, String>()
+    for (entry in entries) {
+        val childGroup = entry.childrenGroup
+        if (childGroup != null && entry.item.uri.isNotBlank()) {
+            groupContexts[childGroup] = entry.item.uri
+        }
+    }
+    return entries.mapNotNull { entry ->
+        val item = entry.item
+        if (item.kind != MediaKind.TRACK && item.kind != MediaKind.EPISODE) return@mapNotNull null
+        if (item.title.isBlank() || item.uri.isBlank()) return@mapNotNull null
+        QueueHistoryRow(
+            key = "",
+            title = item.title,
+            artist = item.subtitle.orEmpty(),
+            cover = item.images.best(300)?.url.orEmpty(),
+            explicit = item.explicit,
+            uri = item.uri,
+            contextUri = entry.group?.let { groupContexts[it] }.orEmpty(),
+            localTrack = null,
+        )
+    }.asReversed()
+}
+
+private fun historyIdentity(uri: String, title: String, artist: String): String {
+    val t = title.trim().lowercase()
+    return if (t.isNotBlank()) "$t|${artist.trim().lowercase()}" else uri.trim().lowercase()
+}
+
+/**
+ * Merges cloud recents, persistent local listens, and active session history oldest-to-newest so the
+ * most recently played track sits immediately above "Now playing".
+ */
+private fun mergeQueueHistory(
+    recents: List<QueueHistoryRow>,
+    localListens: List<QueueHistoryRow>,
+    session: List<SongPlayer.PlayHistoryItem>,
+    currentUri: String,
+    currentTitle: String,
+    currentArtist: String,
+): List<QueueHistoryRow> {
+    val sessionRows = session.map { item ->
+        QueueHistoryRow(
+            key = "",
+            title = item.song.title,
+            artist = item.song.singer,
+            cover = item.song.coverUri,
+            explicit = item.song.explicit,
+            uri = item.uri,
+            contextUri = item.contextUri,
+            localTrack = item.localTrack,
+        )
+    }
+    val ordered = LinkedHashMap<String, QueueHistoryRow>()
+    for (row in recents + localListens + sessionRows) {
+        if (row.title.isBlank()) continue
+        val id = historyIdentity(row.uri, row.title, row.artist)
+        val prev = ordered.remove(id)
+        val merged = if (prev == null) row else row.copy(
+            cover = row.cover.ifBlank { prev.cover },
+            artist = row.artist.ifBlank { prev.artist },
+            explicit = row.explicit || prev.explicit,
+            uri = row.uri.ifBlank { prev.uri },
+            contextUri = row.contextUri.ifBlank { prev.contextUri },
+            localTrack = row.localTrack ?: prev.localTrack,
+        )
+        ordered[id] = merged.copy(key = "history:$id")
+    }
+    val list = ordered.values.toMutableList()
+    if (list.isNotEmpty()) {
+        val last = list.last()
+        val sameUri = currentUri.isNotBlank() && last.uri == currentUri
+        val sameTitleArtist = currentTitle.isNotBlank() &&
+            historyIdentity(last.uri, last.title, last.artist) == historyIdentity(currentUri, currentTitle, currentArtist)
+        if (sameUri || sameTitleArtist) list.removeAt(list.lastIndex)
+    }
+    return if (list.size > MAX_HISTORY_ROWS) list.subList(list.size - MAX_HISTORY_ROWS, list.size).toList() else list
 }
 
 /** One queue row: [index] in the flat list (queued rows, then the context's), [key] stable across moves. */

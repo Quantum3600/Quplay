@@ -219,9 +219,9 @@ interface Playlists {
 }
 
 interface Home {
-    suspend fun feed(filter: HomeFilter = HomeFilter.ALL, itemsPerShelf: Int = 10): HomeFeed
+    suspend fun feed(filter: HomeFilter = HomeFilter.ALL, itemsPerShelf: Int = 30): HomeFeed
     /** The feed of any facet Spotify offers, a sub-chip's too ([HomeChip.id], e.g. Music > Following). */
-    suspend fun feed(facet: String, itemsPerShelf: Int = 10): HomeFeed =
+    suspend fun feed(facet: String, itemsPerShelf: Int = 30): HomeFeed =
         feed(HomeFilter.entries.firstOrNull { it.facet == facet } ?: HomeFilter.ALL, itemsPerShelf)
     suspend fun categories(): List<Category>
     suspend fun category(uri: Uri): BrowsePage

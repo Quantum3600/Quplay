@@ -161,7 +161,7 @@ class SpotifyHome(private val gql: Gql) : Home {
     override suspend fun category(uri: Uri): BrowsePage {
         val page = gql.query("browsePage", vars(
             "uri" to uri, "pagePagination" to mapOf("offset" to 0, "limit" to 10),
-            "sectionPagination" to mapOf("offset" to 0, "limit" to 20),
+            "sectionPagination" to mapOf("offset" to 0, "limit" to 50),
             "browseEndUserIntegration" to "INTEGRATION_WEB_PLAYER", "includeEpisodeContentRatingsV2" to true,
         )).entity("data.browse", "browsePage")
         return BrowsePage(uri, page.str("header.title.transformedLabel") ?: "", page.list("sections.items").mapNotNull(::shelf))

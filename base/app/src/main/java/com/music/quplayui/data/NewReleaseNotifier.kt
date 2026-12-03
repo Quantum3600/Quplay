@@ -37,7 +37,7 @@ object NewReleaseNotifier {
     private const val KEY_SEEN = "seen"
     private const val KEY_AT = "checked_at"
     private const val CHANNEL = "new_releases"
-    private const val GROUP = "app.myspoti.new_releases"
+    private const val GROUP = "app.quplay.new_releases"
     private const val GAP_MS = 6 * 3_600_000L
     private const val MAX_SHOWN = 5
     private const val SEEN_KEPT = 300
@@ -89,7 +89,7 @@ object NewReleaseNotifier {
         val compat = NotificationManagerCompat.from(context)
         releases.forEach { a ->
             val id = a.uri.substringAfterLast(':')
-            val open = Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/album/$id")).setClassName(context, "app.myspoti.MainActivity")
+            val open = Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/album/$id")).setClassName(context, "app.quplay.MainActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val tap = PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val artist = a.artists.joinToString { it.name }

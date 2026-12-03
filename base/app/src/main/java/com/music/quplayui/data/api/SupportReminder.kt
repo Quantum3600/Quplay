@@ -145,7 +145,7 @@ object SupportReminder {
         prefs(context).edit().putString("icon", value.key).apply()
     }
 
-    private fun aliasOf(a: Accent) = "app.myspoti.engine.ui.Launcher" + a.key.replaceFirstChar { it.uppercase() }
+    private fun aliasOf(a: Accent) = "app.quplay.engine.ui.Launcher" + a.key.replaceFirstChar { it.uppercase() }
 
     fun open(context: Context) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

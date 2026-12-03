@@ -58,6 +58,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -65,6 +66,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -206,12 +208,31 @@ fun ImmersiveLyricsPanel(modifier: Modifier = Modifier, contentPadding: PaddingV
             // A new track, or new lyrics for it, starts the list over: its scroll position and
             // handover state belong to the lines they were made for.
             key(trackKey, System.identityHashCode(current.lyrics)) {
+                val activeSourceLine = remember { mutableIntStateOf(-1) }
+                val hasShareableLines = remember(current.lyrics) {
+                    current.lyrics.lines.any { !isGapText(it.text) }
+                }
+                val openLyricsShare: (Int?) -> Unit = { initialLine ->
+                    LyricsShareOverlay.show(
+                        LyricsShareRequest(
+                            lyrics = current.lyrics,
+                            title = title,
+                            artist = artist,
+                            coverUrl = song.coverUri.value,
+                            trackId = playingUri.substringAfterLast(':'),
+                            initialLineIndex = initialLine,
+                            activeLineIndex = activeSourceLine.intValue,
+                        ),
+                    )
+                }
                 Box(modifier) {
                     // The translation the song options sheet turned on, line for line with the source's.
                     LyricsList(
                         current.lyrics, trackKey, Modifier.fillMaxSize(), contentPadding, vm,
                         translations = current.translations.takeIf { current.showTranslation },
                         romanizing = LyricsRomanizationPref.on && current.lyrics.hasRomanization,
+                        activeSourceLine = activeSourceLine,
+                        onOpenShare = openLyricsShare,
                     )
                     // The romanization, when the lyrics have one, then the Classic screen's translation,
                     // with its language setting and its service: the lyrics are only sent when it is
@@ -219,8 +240,8 @@ fun ImmersiveLyricsPanel(modifier: Modifier = Modifier, contentPadding: PaddingV
                     val target = com.music.quplayui.ui.components.readerLanguage()
                     val canRomanize = current.lyrics.hasRomanization
                     val canTranslate = !LyricsViewModel.sameLanguage(current.sourceLanguage, target)
+                    val layoutDirection = LocalLayoutDirection.current
                     if (!selecting && (canRomanize || canTranslate)) {
-                        val layoutDirection = LocalLayoutDirection.current
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
@@ -244,6 +265,20 @@ fun ImmersiveLyricsPanel(modifier: Modifier = Modifier, contentPadding: PaddingV
                                 onClick = { vm.toggleTranslation(target) },
                             )
                         }
+                    }
+                    if (!selecting && hasShareableLines) {
+                        LyricsToggle(
+                            icon = Icons.Rounded.Share,
+                            description = stringResource(R.string.lyrics_share),
+                            on = false,
+                            onClick = { openLyricsShare(null) },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(
+                                    bottom = contentPadding.calculateBottomPadding(),
+                                    end = Immersive.Gutter + contentPadding.calculateEndPadding(layoutDirection),
+                                ),
+                        )
                     }
                     if (selecting) ShareBar(
                         canShare = picked != null,
@@ -437,6 +472,8 @@ private fun LyricsList(
     translations: List<String>? = null,
     /** Shows the lines' romanization under them. */
     romanizing: Boolean = false,
+    activeSourceLine: MutableIntState? = null,
+    onOpenShare: ((Int?) -> Unit)? = null,
 ) {
     // Lines picked to share (see ImmersiveLyricsPanel): taps select, the follow waits.
     val selecting by vm.selecting.collectAsState()
@@ -474,6 +511,9 @@ private fun LyricsList(
 
     val activeRow by remember(rows, isSynced) {
         derivedStateOf { if (!isSynced) -1 else activeRow(rows, clock.longValue) }
+    }
+    LaunchedEffect(activeRow, rows, activeSourceLine) {
+        activeSourceLine?.intValue = rows.getOrNull(activeRow)?.sourceIndex ?: -1
     }
     // Where the panel is heading, which is a beat ahead of where the singing is. Movement that
     // starts on the downbeat arrives after it; started during the run-up, the words are under
@@ -614,7 +654,7 @@ private fun LyricsList(
                 romanizing = romanizing,
                 duet = duet,
                 onNote = notes[index]?.let { n -> { noteOpen = n } },
-                // A line Genius explains opens its note; any other starts picking lines to share.
+                // A line Genius explains opens its note; any other opens the Lyrics Sharing screen on this line.
                 onHold = if (selecting) null else notes[index]?.let { n ->
                     {
                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
@@ -623,7 +663,7 @@ private fun LyricsList(
                 } ?: row.sourceIndex.takeIf { it >= 0 && !row.isGap }?.let { line ->
                     {
                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        vm.startSelecting(line)
+                        if (onOpenShare != null) onOpenShare(line) else vm.startSelecting(line)
                     }
                 },
                 selected = picked?.let { row.sourceIndex in it } == true,

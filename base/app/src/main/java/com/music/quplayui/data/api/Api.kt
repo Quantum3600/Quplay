@@ -391,7 +391,7 @@ class Api constructor(
         cached?.let { emit(Response.Success(it)) } ?: emit(Response.Loading())
         if (!ready()) { if (cached == null) emit(Response.Error(notSignedIn())); return@flow }
         // Any facet Spotify offers: a top chip, or one opened beside it (Music > Following).
-        runCatching { api.home.feed(facet, itemsPerShelf = 20) }.fold(
+        runCatching { api.home.feed(facet, itemsPerShelf = 30) }.fold(
             onSuccess = { feed ->
                 com.music.quplayui.data.entity.HomeSubChips.learn(feed.chips)
                 val sections = feed.shelves.mapNotNull { shelf ->
@@ -631,14 +631,19 @@ class Api constructor(
             else -> runCatching { api.home.categories() }.getOrNull()?.firstOrNull { it.title.equals(genre, ignoreCase = true) }?.uri
         }
         val entries = runCatching {
-            if (pageUri != null) {
+            var list = if (pageUri != null) {
                 // Shows, episodes and books too: the Podcasts and Documentaries pages hold little else
                 // and showed empty (reported). Each opens by the kind its uri says (categoryEntryRoute).
                 api.home.category(pageUri).shelves.flatMap { it.items }.distinctBy { it.uri }.mapNotNull { c ->
                     if (c.kind !in CATEGORY_KINDS) return@mapNotNull null
                     LibraryEntry(c.uri.substringAfterLast(':'), c.title, c.subtitle.orEmpty(), cover(c.images), isPlaylist = c.kind == MediaKind.PLAYLIST, uri = c.uri)
                 }
-            } else api.search.playlists(genre, limit = 24).items.map(::playlistEntry)
+            } else emptyList()
+            if (list.size < 4) {
+                val searched = api.search.playlists(genre, limit = 24).items.map(::playlistEntry)
+                list = (list + searched).distinctBy { it.uri.ifBlank { it.spotifyId } }
+            }
+            list
         }
         entries.fold(
             onSuccess = { emit(Response.Success(it)) },

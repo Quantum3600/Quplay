@@ -143,6 +143,7 @@ private fun ImmersiveShell(navController: androidx.navigation.NavHostController)
             modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
         )
         com.music.quplayui.ui.immersive.player.ImmersivePlayerOverlay(navController)
+        com.music.quplayui.ui.immersive.lyrics.ImmersiveLyricsShareHost()
     }
 }
 

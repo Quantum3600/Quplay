@@ -120,7 +120,7 @@ class ControlRelayTest {
             .associate { it.substringBefore('=') to it.substringAfter('=') }
         // What the page's fetch hands the relay for a command (the "command headers" log line).
         val given = org.json.JSONObject(
-            """{"authorization":"Bearer t","client-token":"c","app-platform":"WebPlayer","spotify-app-version":"1.2.3","content-type":"application/json","Cookie":"sp_dc=x","X-Requested-With":"app.myspoti"}""",
+            """{"authorization":"Bearer t","client-token":"c","app-platform":"WebPlayer","spotify-app-version":"1.2.3","content-type":"application/json","Cookie":"sp_dc=x","X-Requested-With":"app.quplay"}""",
         )
         val page = org.json.JSONObject(
             """{"userAgent":"Mozilla/5.0 (X11; Linux x86_64) Chrome/155.0.0.0","brands":"\"Chromium\";v=\"155\"","mobile":"?0","platform":"Linux","acceptLanguage":"fr-CH,fr;q=0.9"}""",

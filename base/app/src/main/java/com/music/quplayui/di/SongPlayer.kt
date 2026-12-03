@@ -235,6 +235,17 @@ object SongPlayer {
     private val _nowPlaying = mutableStateOf(NowPlaying())
     val nowPlaying: State<NowPlaying> get() = _nowPlaying
     val engineQueue: State<EngineQueue> get() = _queue
+
+    /** A track played earlier in this session, shown in the Queue panel's History section. */
+    data class PlayHistoryItem(
+        val song: SongsModel,
+        val uri: String,
+        val contextUri: String = "",
+        val playedAtMs: Long = System.currentTimeMillis(),
+        val localTrack: com.music.quplayui.data.local.LocalTrack? = null,
+    )
+    private val _sessionHistory = mutableStateOf<List<PlayHistoryItem>>(emptyList())
+    val sessionHistory: State<List<PlayHistoryItem>> get() = _sessionHistory
     /** The rows the car's queue was last given, after the current song: the row with id n is carQueue[n - 1]. */
     private var carQueue: List<QueueItem> = emptyList()
 
@@ -531,6 +542,8 @@ object SongPlayer {
         contextRegistry.clear(); contextRows.clear(); contextNames.clear(); library.clear()
         synchronized(wantedSaved) { wantedSaved.clear() }
         _queue.value = EngineQueue(); apiQueue = null; _nowPlaying.value = NowPlaying()
+        _sessionHistory.value = emptyList()
+        listenKey = ""; listenSong = null; listenPlayUri = ""; listenContextUri = ""; listenLocalTrack = null; listenPlayedMs = 0L
         lastTrackPrefs().edit().clear().apply(); savedLast = ""; resumeWhenReady = false
         savedSource = com.music.quplayui.data.preferences.LastSession.SOURCE_SPOTIFY; savedAtMs = 0L; restoredLocal = false
         _activeDevice.value = null; _sleepEndsAt.value = null; sleepFade?.cancel(); main.removeCallbacks(sleepFadeRunnable); sleepTrackId = null; spotifyFallbackId = null
@@ -808,7 +821,7 @@ object SongPlayer {
         )
         pushNotification(song, liked)
         saveLastTrack(song, uri, liked, s.contextUri.orEmpty(), s.contextName.orEmpty(), queue = spotifyQueueOf(id))
-        trackListen(uri, song, com.music.quplayui.data.local.ListenHistory.Source.SPOTIFY, playing)
+        trackListen(uri, song, com.music.quplayui.data.local.ListenHistory.Source.SPOTIFY, playing, s.contextUri.orEmpty(), uri, null)
         // A song never asked about (the one restored at launch is not a change): its state is asked
         // once, not read as "not liked" until the next song. A failed ask is not repeated by every state.
         if (!trackChanged && library[uri] == null) refreshCurrentLiked(fromState = true)
@@ -964,29 +977,101 @@ object SongPlayer {
         )
     }
 
-    // ── Listen history (in-app recap) ──
+    // ── Listen history (in-app recap + Queue History) ──
     private var listenKey = ""
     private var listenSong: SongsModel? = null
+    private var listenPlayUri = ""
+    private var listenContextUri = ""
+    private var listenLocalTrack: com.music.quplayui.data.local.LocalTrack? = null
     private var listenSource = com.music.quplayui.data.local.ListenHistory.Source.SPOTIFY
     private var listenPlayedMs = 0L
     private var listenTickAt = 0L
     private var listenWasPlaying = false
 
     /** Adds the time played since the last call; a new [key] closes the previous listen. */
-    private fun trackListen(key: String, song: SongsModel?, source: com.music.quplayui.data.local.ListenHistory.Source, isPlaying: Boolean) {
+    private fun trackListen(
+        key: String,
+        song: SongsModel?,
+        source: com.music.quplayui.data.local.ListenHistory.Source,
+        isPlaying: Boolean,
+        contextUri: String = "",
+        playUri: String = key,
+        localTrack: com.music.quplayui.data.local.LocalTrack? = null,
+    ) {
         val now = SystemClock.elapsedRealtime()
         if (listenWasPlaying && listenTickAt > 0) listenPlayedMs += now - listenTickAt
         if (key != listenKey) {
             listenSong?.let { s ->
+                val finishedAt = System.currentTimeMillis()
                 com.music.quplayui.data.local.ListenHistory.record(com.music.quplayui.data.local.ListenHistory.Listen(
-                    System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, listenPlayedMs, listenSource,
+                    finishedAt, listenKey, s.title, s.singer, s.album, s.coverUri, listenPlayedMs, listenSource,
                     com.music.quplayui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
                 ))
+                val resolvedUri = listenPlayUri.ifBlank { listenKey }
+                if (listenKey.isNotBlank() && s.title.isNotBlank() && resolvedUri.isNotBlank()) {
+                    val prev = _sessionHistory.value
+                    val last = prev.lastOrNull()
+                    if (last?.uri != resolvedUri) {
+                        val item = PlayHistoryItem(
+                            song = s,
+                            uri = resolvedUri,
+                            contextUri = listenContextUri,
+                            playedAtMs = finishedAt,
+                            localTrack = listenLocalTrack,
+                        )
+                        _sessionHistory.value = (prev + item).takeLast(50)
+                    }
+                }
             }
-            listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0
+            listenKey = key
+            listenSong = song
+            listenPlayUri = playUri
+            listenContextUri = contextUri
+            listenLocalTrack = localTrack
+            listenSource = source
+            listenPlayedMs = 0
         }
         listenTickAt = now
         listenWasPlaying = isPlaying
+    }
+
+    /** Plays a track picked from Queue History (Spotify track/episode, download, or local file). */
+    fun playHistoryEntry(
+        uri: String,
+        contextUri: String = "",
+        localTrack: com.music.quplayui.data.local.LocalTrack? = null,
+    ) {
+        if (localTrack != null && localTrack.uri.scheme != com.music.quplayui.extensions.ExtensionAudio.SCHEME) {
+            LocalPlayer.play(listOf(localTrack), 0, context = knownContextName(contextUri).ifBlank { null }, contextUri = contextUri)
+            return
+        }
+        if (uri.startsWith("spotify:episode:")) {
+            playSong("episode:" + uri.substringAfterLast(':'), contextUri = contextUri.ifBlank { null })
+            return
+        }
+        if (uri.startsWith(SPOTIFY_TRACK_PREFIX)) {
+            playSong(uri, contextUri = contextUri.ifBlank { null })
+            return
+        }
+        if (uri.startsWith("local:")) {
+            val localId = uri.removePrefix("local:").toLongOrNull()
+            if (localId != null) {
+                com.music.quplayui.data.offline.OfflineStore.byLocalId(localId)?.let { dl ->
+                    playSong(SPOTIFY_TRACK_PREFIX + dl.trackId, contextUri = contextUri.ifBlank { null })
+                    return
+                }
+                scope.launch {
+                    val match = com.music.quplayui.data.local.LocalMusic.tracks(Graph.app).firstOrNull { it.id == localId }
+                    main.post {
+                        if (match != null) {
+                            LocalPlayer.play(listOf(match), 0, context = knownContextName(contextUri).ifBlank { null }, contextUri = contextUri)
+                        } else {
+                            android.widget.Toast.makeText(Graph.app, app.quplay.engine.R.string.page_load_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ── Commands ──
@@ -3237,7 +3322,7 @@ object SongPlayer {
             ConnectMirror.onLocal(t, isPlaying, pos, dur)
             val source = if (t.uri.scheme == "file") com.music.quplayui.data.local.ListenHistory.Source.DOWNLOAD
                 else com.music.quplayui.data.local.ListenHistory.Source.LOCAL
-            trackListen("local:${t.id}", song, source, isPlaying)
+            trackListen("local:${t.id}", song, source, isPlaying, LocalPlayer.contextUri, likeUri ?: "local:${t.id}", t)
             // An extension's stream or a download (it has a Spotify id): kept to come back to at launch.
             if (likeUri != null) {
                 val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { it.spotifyTrackId.isNotBlank() }
